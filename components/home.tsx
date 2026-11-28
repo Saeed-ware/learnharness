@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
-import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
+import { BookOpenIcon, ChevronDownIcon, ChevronUpIcon, ClapperboardIcon, CornerDownLeftIcon, DumbbellIcon, LinkIcon, PlusIcon, XIcon } from "lucide-react";
 import { GraphView } from "@/components/graph-view";
 import { MinimalHome } from "@/components/minimal-home";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -19,7 +19,7 @@ import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { SessionStarter } from "@/components/start-session";
-import type { TurnUsage } from "@/src/core";
+import type { NotebookLMLanguage, NotebookLMNotebookDetail, NotebookLMResearchMode, TurnUsage } from "@/src/core";
 
 /**
  * Home — the knowledge graph is the main view, full-bleed edge to edge
@@ -101,7 +101,15 @@ export function Home({
 	 *  may carry proposition picks from the chain table (the chip above
 	 *  the composer opens the picker; the picks seed the opening prompt).
 	 *  Not enforcing any input format — the picks are a convenience. */
-	const [mode, setMode] = useState<"teach" | "practice">("teach");
+	const [mode, setMode] = useState<"teach" | "practice" | "notebooklm">("teach");
+	const [nlmLanguage, setNlmLanguage] = useState<NotebookLMLanguage>("auto");
+	const [nlmResearch, setNlmResearch] = useState<NotebookLMResearchMode>("fast");
+	const [nlmQuestions, setNlmQuestions] = useState<number>(6);
+	const [nlmUrlDraft, setNlmUrlDraft] = useState("");
+	const [nlmUrls, setNlmUrls] = useState<string[]>([]);
+	const [attachedNotebook, setAttachedNotebook] = useState<NotebookLMNotebookDetail | null>(null);
+	const [showAttachedSources, setShowAttachedSources] = useState(false);
+	const [nlmError, setNlmError] = useState<string | null>(null);
 	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
 	// The chain table is CONTROLLED off this id set (the lifted pick).
@@ -122,6 +130,43 @@ export function Home({
 	const begin = async () => {
 		const t = topicRef.current.trim();
 		if (!t || startingRef.current) return;
+		if (mode === "notebooklm") {
+			startingRef.current = true;
+			setBusy(true);
+			setStartError(false);
+			setNlmError(null);
+			try {
+				const pendingUrl = nlmUrlDraft.trim();
+				const urls = pendingUrl && /^https?:\/\//i.test(pendingUrl) ? [...nlmUrls, pendingUrl] : nlmUrls;
+				const res = await fetch("/api/notebooklm/sessions", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						topic: t,
+						language: nlmLanguage,
+						researchMode: nlmResearch,
+						questionCount: nlmQuestions,
+						urls,
+						...(attachedNotebook
+							? {
+									existingNotebookId: attachedNotebook.id,
+									existingNotebookTitle: attachedNotebook.title,
+									existingSources: attachedNotebook.sources,
+								}
+							: {}),
+					}),
+				});
+				const data = (await res.json().catch(() => ({}))) as { chatId?: string; error?: string };
+				if (!res.ok || !data.chatId) throw new Error(data.error ?? "Could not start NotebookLM session");
+				router.push(`/chat/${data.chatId}`);
+				return;
+			} catch (err) {
+				startingRef.current = false;
+				setBusy(false);
+				setNlmError(err instanceof Error ? err.message : "Could not start NotebookLM session");
+				return;
+			}
+		}
 		// Unconfigured: the send INTERCEPTS into the setup flow (the draft
 		// stays in the textarea; the learner sends it after Save).
 		if (!configured) {
@@ -157,6 +202,7 @@ export function Home({
 				title: t,
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
+				...(attachedNotebook ? { notebookId: attachedNotebook.id } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
 			router.push(target);
 		} catch {
@@ -244,6 +290,187 @@ export function Home({
 						)}
 					/>
 					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{nlmError && <p role="alert" className="mb-2 text-sm text-destructive">{nlmError}</p>}
+					{attachedNotebook && (
+						<div
+							data-testid="attached-notebooklm-chip"
+							className="mb-2 rounded-xl border border-border/80 bg-card/95 px-3 py-2 shadow-sm"
+						>
+							<div className="flex items-center justify-between gap-2">
+								<div className="flex min-w-0 items-center gap-2">
+									<BookOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
+									<span dir="auto" className="min-w-0 truncate font-prose text-sm font-medium text-foreground">
+										{attachedNotebook.title}
+									</span>
+									<span className="shrink-0 rounded-sm border border-border/70 bg-background px-1.5 py-0.5 font-ui text-[11px] tabular-nums text-muted-foreground">
+										{attachedNotebook.sources.length} source{attachedNotebook.sources.length === 1 ? "" : "s"}
+									</span>
+								</div>
+								<div className="flex shrink-0 items-center gap-1">
+									{attachedNotebook.sources.length > 0 && (
+										<button
+											type="button"
+											onClick={() => setShowAttachedSources((v) => !v)}
+											aria-label="Toggle notebook sources preview"
+											className="inline-flex cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 font-ui text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+										>
+											{showAttachedSources ? <ChevronUpIcon aria-hidden="true" className="size-3" /> : <ChevronDownIcon aria-hidden="true" className="size-3" />}
+											Sources
+										</button>
+									)}
+									<button
+										type="button"
+										aria-label={`Remove ${attachedNotebook.title}`}
+										onClick={() => {
+											setAttachedNotebook(null);
+											setShowAttachedSources(false);
+										}}
+										className="flex size-6 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+									>
+										<XIcon aria-hidden="true" className="size-3.5" />
+									</button>
+								</div>
+							</div>
+							{showAttachedSources && attachedNotebook.sources.length > 0 && (
+								<ul className="mt-2 grid max-h-32 gap-1 overflow-y-auto overscroll-contain border-t border-border/60 pt-2 sm:grid-cols-2">
+									{attachedNotebook.sources.map((src, idx) => (
+										<li key={`${src.id ?? src.title}-${idx}`} dir="auto" className="truncate font-prose text-xs text-muted-foreground">
+											• {src.title}
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+					)}
+					{mode === "notebooklm" && (
+						<div
+							data-testid="notebooklm-intake-options"
+							className="mb-2 flex flex-col gap-2 rounded-xl border border-border/80 bg-card/95 px-3 py-2.5 shadow-sm"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div className="flex flex-wrap items-center gap-1.5">
+									<span className="font-ui text-[11px] uppercase tracking-wider text-muted-foreground">Lang</span>
+									{(
+										[
+											{ value: "auto", label: "Auto" },
+											{ value: "fa", label: "فارسی" },
+											{ value: "en", label: "EN" },
+										] as const
+									).map((opt) => (
+										<button
+											key={opt.value}
+											type="button"
+											onClick={() => setNlmLanguage(opt.value)}
+											className={
+												"cursor-pointer rounded-sm border px-1.5 py-0.5 font-ui text-[11px] transition-colors " +
+												(nlmLanguage === opt.value
+													? "border-foreground/50 bg-accent text-foreground"
+													: "border-border/60 text-muted-foreground hover:text-foreground")
+											}
+										>
+											{opt.label}
+										</button>
+									))}
+								</div>
+								<div className="flex flex-wrap items-center gap-1.5">
+									<span className="font-ui text-[11px] uppercase tracking-wider text-muted-foreground">Research</span>
+									{(["fast", "deep"] as const).map((r) => (
+										<button
+											key={r}
+											type="button"
+											onClick={() => setNlmResearch(r)}
+											className={
+												"cursor-pointer rounded-sm border px-1.5 py-0.5 font-ui text-[11px] capitalize transition-colors " +
+												(nlmResearch === r
+													? "border-foreground/50 bg-accent text-foreground"
+													: "border-border/60 text-muted-foreground hover:text-foreground")
+											}
+										>
+											{r}
+										</button>
+									))}
+									<span className="ms-1 font-ui text-[11px] uppercase tracking-wider text-muted-foreground">Quiz</span>
+									{([4, 6, 8] as const).map((q) => (
+										<button
+											key={q}
+											type="button"
+											onClick={() => setNlmQuestions(q)}
+											className={
+												"cursor-pointer rounded-sm border px-1.5 py-0.5 font-ui text-[11px] transition-colors " +
+												(nlmQuestions === q
+													? "border-foreground/50 bg-accent text-foreground"
+													: "border-border/60 text-muted-foreground hover:text-foreground")
+											}
+										>
+											{q}Q
+										</button>
+									))}
+								</div>
+							</div>
+
+							<div className="flex flex-wrap items-center gap-1.5">
+								<LinkIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+								<input
+									type="url"
+									name="notebooklm-source-url"
+									aria-label="Optional web or YouTube source URL"
+									autoComplete="off"
+									spellCheck={false}
+									dir="ltr"
+									value={nlmUrlDraft}
+									onChange={(e) => setNlmUrlDraft(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											const u = nlmUrlDraft.trim();
+											if (u && /^https?:\/\//i.test(u) && !nlmUrls.includes(u)) {
+												setNlmUrls((prev) => [...prev, u]);
+												setNlmUrlDraft("");
+											}
+										}
+									}}
+									placeholder="Optional: paste a web or YouTube URL…"
+									className="h-7 min-w-44 flex-1 rounded-sm border border-border/70 bg-background px-2 font-ui text-xs text-foreground placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+								/>
+								<button
+									type="button"
+									onClick={() => {
+										const u = nlmUrlDraft.trim();
+										if (u && /^https?:\/\//i.test(u) && !nlmUrls.includes(u)) {
+											setNlmUrls((prev) => [...prev, u]);
+											setNlmUrlDraft("");
+										}
+									}}
+									disabled={!nlmUrlDraft.trim()}
+									className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-sm border border-border bg-background px-2 font-ui text-[11px] text-foreground transition-colors hover:bg-accent disabled:opacity-40 focus-visible:ring-1 focus-visible:ring-ring"
+								>
+									<PlusIcon aria-hidden="true" className="size-3" />
+									Add URL
+								</button>
+							</div>
+
+							{nlmUrls.length > 0 && (
+								<div className="flex flex-wrap gap-1.5">
+									{nlmUrls.map((u) => (
+										<span
+											key={u}
+											className="inline-flex max-w-full items-center gap-1 rounded-sm border border-border/70 bg-background px-2 py-0.5 font-ui text-[11px] text-foreground"
+										>
+											<span dir="ltr" className="max-w-56 truncate">{u}</span>
+											<button
+												type="button"
+												aria-label={`Remove ${u}`}
+												onClick={() => setNlmUrls((prev) => prev.filter((item) => item !== u))}
+												className="cursor-pointer text-muted-foreground hover:text-foreground"
+											>
+												<XIcon aria-hidden="true" className="size-3" />
+											</button>
+										</span>
+									))}
+								</div>
+							)}
+						</div>
+					)}
 					<form
 						data-attachment-composer=""
 						className="flex items-end gap-1.5 rounded-2xl border bg-card p-1.5 shadow-lg"
@@ -277,11 +504,27 @@ export function Home({
 								void start();
 							}
 						}}
-						placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+						placeholder={
+							mode === "practice"
+								? "What do you want to practice?"
+								: mode === "notebooklm"
+									? "What topic should NotebookLM turn into a video, diagnostic quiz & DAG?"
+									: "What do you want to learn?"
+						}
 						autoFocus
 						className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 					/>
-					<AttachFilesButton editorRef={topicInputRef} />
+					<AttachFilesButton
+						editorRef={topicInputRef}
+						onAttachNotebook={(nb) => {
+							setAttachedNotebook(nb);
+							setShowAttachedSources(false);
+							if (!topicRef.current.trim()) {
+								topicRef.current = nb.title;
+								setTopic(nb.title);
+							}
+						}}
+					/>
 					{/* No tooltip on the start square — the ↵ glyph is the
 					    affordance (owner, subtlety round 2026-09-25). */}
 					<button
@@ -302,21 +545,22 @@ export function Home({
 						turns={[] as TurnUsage[]}
 						leadingSlot={
 							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{(["teach", "practice"] as const).map((m) => (
+								{(["teach", "practice", "notebooklm"] as const).map((m) => (
 									<button
 										key={m}
 										type="button"
 										data-testid={`home-mode-${m}`}
 										onClick={() => setMode(m)}
 										className={
-											"flex items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
+											"flex cursor-pointer items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
 											(mode === m
 												? "bg-accent text-foreground"
 												: "text-muted-foreground hover:text-foreground")
 										}
 									>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
+										{m === "notebooklm" ? <ClapperboardIcon aria-hidden="true" className="size-3" /> : null}
+										{m === "teach" ? "Teach" : m === "practice" ? "Practice" : "NotebookLM"}
 									</button>
 								))}
 							</div>

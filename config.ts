@@ -32,6 +32,8 @@ export const PATHS = {
 	/** Debug artifacts (env-gated): data/debug/provider-events/<chatId>.jsonl
 	 * raw provider stream recordings (src/agent/provider-events.ts). */
 	debug: path.join(/* turbopackIgnore: true */ DATA_ROOT, "debug"),
+	/** NotebookLM MCP integration records, config, and downloaded media/quizzes. */
+	notebooklm: path.join(/* turbopackIgnore: true */ DATA_ROOT, "notebooklm"),
 } as const;
 
 // ─── Models ────────────────────────────────────────────────────────────────

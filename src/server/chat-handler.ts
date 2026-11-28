@@ -77,6 +77,7 @@ import {
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
+import { createNotebookLMToolPort, notebookLMSystemInstructionsFor } from "./notebooklm-service.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -725,6 +726,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		extraInstructions: notebookLMSystemInstructionsFor(chatId),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -767,6 +769,7 @@ export async function handleChatInput(
 						// The registry drop's signal (2026-09-20): no live engine
 						// = no research tool in the teacher's registry.
 						searchAvailable,
+						notebooklm: createNotebookLMToolPort(chatId),
 					},
 					agentOpts,
 				)
@@ -785,6 +788,7 @@ export async function handleChatInput(
 						// knowledge graph through tools when the gate opens —
 						// graph master switch AND the agent.graphTools toggle.
 						...(graphToolsEnabled(effective) ? { graphStore: stores.graphStore } : {}),
+						notebooklm: createNotebookLMToolPort(chatId),
 					},
 					agentOpts,
 				);

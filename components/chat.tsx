@@ -126,6 +126,8 @@ import {
 } from "@/src/core";
 import { ReadingThinkingField } from "@/components/reading-thinking";
 import { currentUserThinkingOpen, setAllUserThinkingOpen } from "@/components/thinking-block";
+import { NotebookLMWorkspace } from "@/components/notebooklm/notebooklm-workspace";
+import type { NotebookLMSessionState } from "@/src/core";
 
 /**
  * Width tokens (wave-5 reskin, owner decision): the teaching PROSE spans the
@@ -268,6 +270,7 @@ export function Chat({
 	chatId,
 	title,
 	initialMessages,
+	initialNotebookLM = null,
 	initialError,
 	initialPrompt,
 	initiallyInFlight,
@@ -278,6 +281,8 @@ export function Chat({
 	chatId: string;
 	title: string;
 	initialMessages: LhMessage[];
+	/** Pre-loaded NotebookLM studio state for NotebookLM-linked sessions. */
+	initialNotebookLM?: NotebookLMSessionState | null;
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
 	/** The session kind (practice sessions, owner 2026-10-04): practice
@@ -1764,7 +1769,23 @@ export function Chat({
 					<TranscriptElementReporter onElement={setTranscriptElement} />
 					<ConversationContent className="min-h-full gap-0 p-0">
 						<div data-session-find-root="" className={`${COLUMN} flex flex-1 flex-col gap-4 pt-4`}>
-							{messages.length === 0 && !busy && (
+							{kind !== "practice" && (
+								<NotebookLMWorkspace
+									chatId={chatId}
+									initialState={initialNotebookLM}
+									learnPhase={phases.at(-1) ?? "probe"}
+									onHandoffReady={() => {
+										void syncFromServer().then(() => {
+											if (!configured || zeroKeys) {
+												setSetupOpen(true);
+												return;
+											}
+											void send({ type: "continue" });
+										});
+									}}
+								/>
+							)}
+							{messages.length === 0 && !busy && !initialNotebookLM && (
 								<ConversationEmptyState
 									title="New session"
 									description="The teacher will open by probing what you already know."
@@ -2142,6 +2163,13 @@ export function Chat({
 							nextProblem={nextReady}
 							onNext={sendNext}
 							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							onAttachNotebook={async (nb) => {
+								await fetch(`/api/notebooklm/sessions/${encodeURIComponent(chatId)}/attach`, {
+									method: "POST",
+									headers: { "Content-Type": "application/json" },
+									body: JSON.stringify({ notebookId: nb.id, generateStudio: false }),
+								});
+							}}
 						/>
 					}
 					onSubmitAnswer={(output) => {

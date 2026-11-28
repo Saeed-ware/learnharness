@@ -2,14 +2,15 @@
 
 import { cloneElement, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { PaperclipIcon } from "lucide-react";
-import { directoryReferencePath, quoteFilePath } from "@/src/core";
+import { BookOpenIcon, FileTextIcon, FolderIcon, PaperclipIcon } from "lucide-react";
+import { directoryReferencePath, quoteFilePath, type NotebookLMNotebookDetail } from "@/src/core";
 import { Hint } from "@/components/ui/hint";
 import { INSERT_FILE_PATHS_EVENT } from "@/components/path-input";
 import { BROWSER_NOTICE } from "@/components/file-path-drop-zone";
 import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "./interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { NotebookPickerDialog } from "./notebooklm/notebook-picker-dialog";
 
 /** Picked files → the rooted paths an editor chips (issue #285), via the
  *  desktop bridge. Same validity rule as drops: a file without a usable
@@ -81,14 +82,25 @@ function AttachmentPopup({ anchorRef, rootRef, open, close, children }: {
  * folder choice returns the directory itself, including an empty directory.
  * aria-disabled, not disabled, so the tooltip still shows.
  */
-export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HTMLDivElement | null> }) {
+export function AttachFilesButton({
+	editorRef,
+	onAttachNotebook,
+}: {
+	editorRef: React.RefObject<HTMLDivElement | null>;
+	/** When supplied, adds a "NotebookLM Notebook" option to the attachment menu
+	 *  and keeps the paperclip enabled in plain browser builds too. */
+	onAttachNotebook?: (notebook: NotebookLMNotebookDetail) => void | Promise<void>;
+}) {
 	const controller = useOptionalInteractionLayers();
 	const pickerRef = useRef<HTMLInputElement>(null);
 	const desktop = useDesktopPaths();
+	const hasNotebookOption = Boolean(onAttachNotebook);
+	const canOpenMenu = desktop || hasNotebookOption;
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	const popupRef = useRef<HTMLDivElement>(null);
 	const choosingFolder = useRef(false);
 	const [open, setOpen] = useState(false);
+	const [notebookDialogOpen, setNotebookDialogOpen] = useState(false);
 	const [notice, setNotice] = useState("");
 	const [placement, setPlacement] = useState<ReturnType<typeof attachmentPopupPlacement> | null>(null);
 	const positioned = placement !== null;
@@ -156,23 +168,23 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					e.currentTarget.value = ""; // allow re-picking the same file
 				}}
 			/>
-			<Hint label={desktop ? "Attach files or a folder" : BROWSER_NOTICE}>
+			<Hint label={hasNotebookOption ? (desktop ? "Attach files, folder, or NotebookLM notebook" : "Attach a file or NotebookLM notebook") : (desktop ? "Attach files or a folder" : BROWSER_NOTICE)}>
 				<button
 					ref={buttonRef}
 					type="button"
 					aria-label="Attach files"
-					aria-disabled={!desktop}
+					aria-disabled={!canOpenMenu}
 					aria-haspopup="menu"
 					aria-expanded={open}
 					data-testid="attach-files"
-					onClick={() => { if (desktop) { setNotice(""); setOpen(!open); } }}
-					className="flex size-10 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
+					onClick={() => { if (canOpenMenu) { setNotice(""); setOpen(!open); } }}
+					className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent aria-disabled:hover:text-muted-foreground"
 				>
 					<PaperclipIcon className="size-4" />
 				</button>
 			</Hint>
 			{(open || notice) && <AttachmentPopup anchorRef={buttonRef} rootRef={popupRef} open={open} close={() => setOpen(false)}><div ref={popupRef} role={open ? "menu" : "status"}
-				aria-label={open ? "Attach files or a folder" : undefined}
+				aria-label={open ? "Attach files or a notebook" : undefined}
 				data-testid="attachment-popup"
 				style={{ position: "fixed", zIndex: 60, ...(placement ?? { left: 0, top: 0, visibility: "hidden" }), overflowY: "auto" }}
 				className={open ? "w-max rounded-lg border bg-card p-1 shadow-lg" : "w-64 rounded-lg border bg-card p-2 text-xs text-muted-foreground shadow-lg"}
@@ -182,13 +194,68 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 					const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowDown" ? (index + 1) % buttons.length : event.key === "ArrowUp" ? (index - 1 + buttons.length) % buttons.length : -1;
 					if (next >= 0) { event.preventDefault(); buttons[next]?.focus(); }
 				}}>
-				{open ? <>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
-					<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
-						onClick={() => { void chooseFolder(); }}>Folder</button>
-				</> : notice}
+				{open ? (
+					hasNotebookOption ? (
+						<>
+							<button
+								type="button"
+								role="menuitem"
+								data-testid="attach-choice-files"
+								className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-start text-xs text-foreground hover:bg-accent"
+								onClick={() => {
+									setOpen(false);
+									if (desktop) pickerRef.current?.click();
+									else setNotice(BROWSER_NOTICE);
+								}}
+							>
+								<FileTextIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+								<span>Files</span>
+							</button>
+							{desktop && (
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="attach-choice-folder"
+									className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-start text-xs text-foreground hover:bg-accent"
+									onClick={() => { void chooseFolder(); }}
+								>
+									<FolderIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+									<span>Folder</span>
+								</button>
+							)}
+							<hr className="my-1 border-border/70" />
+							<button
+								type="button"
+								role="menuitem"
+								data-testid="attach-choice-notebooklm"
+								className="flex w-full cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-start text-xs text-foreground hover:bg-accent"
+								onClick={() => {
+									setOpen(false);
+									setNotice("");
+									setNotebookDialogOpen(true);
+								}}
+							>
+								<BookOpenIcon aria-hidden="true" className="size-3.5 text-muted-foreground" />
+								<span>NotebookLM Notebook</span>
+							</button>
+						</>
+					) : (
+						<>
+							<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+								onClick={() => { setOpen(false); pickerRef.current?.click(); }}>Files</button>
+							<button type="button" role="menuitem" className="block w-full rounded px-2 py-1 text-left text-xs hover:bg-accent"
+								onClick={() => { void chooseFolder(); }}>Folder</button>
+						</>
+					)
+				) : notice}
 			</div></AttachmentPopup>}
+			{onAttachNotebook && (
+				<NotebookPickerDialog
+					open={notebookDialogOpen}
+					onClose={() => setNotebookDialogOpen(false)}
+					onSelect={onAttachNotebook}
+				/>
+			)}
 		</div>
 	);
 }

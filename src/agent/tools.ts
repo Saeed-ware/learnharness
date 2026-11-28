@@ -25,10 +25,12 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
+import { notebooklmTools, type NotebookLMToolPort } from "./tools/notebooklm.ts";
 import type { GraphStore } from "../core/ports.ts";
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";
+export type { NotebookLMToolPort } from "./tools/notebooklm.ts";
 
 /**
  * The agent-split tool composition (docs/archive/probe-teach-split.md §1): the
@@ -275,6 +277,8 @@ export interface ProberToolContext extends ProbeDoneContext {
 	 *  master switch AND the agent.graphTools toggle (settings-resolution).
 	 *  Absent = the gate is closed, no map tools (tests drive this seam). */
 	graphStore?: GraphStore;
+	/** Optional NotebookLM MCP port — present only on NotebookLM-linked sessions. */
+	notebooklm?: NotebookLMToolPort;
 }
 
 /** The prober's tool set: probe quiz (no nodeId) + ask + the learner-fs
@@ -338,6 +342,7 @@ export function createProberTools(
 				...(ctx.graphStore
 					? proberGraphTools({ chatStore: ctx.chatStore, graphStore: ctx.graphStore })
 					: {}),
+				...(ctx.notebooklm ? notebooklmTools(ctx.notebooklm) : {}),
 				...done,
 			},
 				withoutMechanics(enabled),
@@ -399,6 +404,8 @@ export interface TeacherToolContext extends PlanToolContext {
 	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
 	/** Retained search-status seam; research dispatch is available keylessly. */
 	searchAvailable?: () => boolean;
+	/** Optional NotebookLM MCP port — present only on NotebookLM-linked sessions. */
+	notebooklm?: NotebookLMToolPort;
 }
 
 /**
@@ -461,6 +468,7 @@ export function createTeacherTools(
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
+			...(ctx.notebooklm ? notebooklmTools(ctx.notebooklm) : {}),
 		},
 		withoutMechanics(enabled),
 		),
